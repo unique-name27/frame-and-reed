@@ -1,0 +1,83 @@
+# Copies this repo's published site to johnklein.lol/<repo name>/ on Bluehost
+# every time GitHub Pages publishes it (a push to the Pages branch).
+# Source of truth: codingprojects/workshop-hub/github-deploy/ (same file in every app repo).
+#
+# Only writes inside public_html/<repo name>/. Never deletes anything on the server.
+# Login: the BLUEHOST_SSH_KEY secret, a deploy-only key (remove its line from
+# ~/.ssh/authorized_keys on the server to shut it off).
+name: Deploy to johnklein.lol
+
+on:
+  page_build:
+  workflow_dispatch:
+
+concurrency:
+  group: bluehost-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  pages: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      HOST: ofkeljmy@129.121.157.121   # server IP: the domain is behind Cloudflare, SSH to the name fails
+      HOST_KEY: 129.121.157.121 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFVzHwGhIcY8GXqwctGUo8IXoJwIBtrXP5qdwNQ6Q2R9
+      FOLDER: public_html/${{ github.event.repository.name }}
+    steps:
+      - name: Find the Pages branch
+        id: pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          b=$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .source.branch)
+          echo "branch=$b" >> "$GITHUB_OUTPUT"
+          echo "Publishing branch $b to $FOLDER"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.pages.outputs.branch }}
+          path: site
+          fetch-depth: 1
+          lfs: false
+
+      - name: Prepare the site folder
+        working-directory: site
+        run: |
+          rm -rf .git
+          find . \( -name .github -o -name .gitignore -o -name .nojekyll -o -name .gitattributes \) -prune -exec rm -rf {} +
+          # the case generator links to its own address
+          if [ "${{ github.event.repository.name }}" = frame-and-reed ] && [ -f index.html ]; then
+            sed -i 's#https://unique-name27.github.io/frame-and-reed/#https://johnklein.lol/frame-and-reed/#g' index.html
+          fi
+          cat > .htaccess <<'EOF'
+          DirectoryIndex index.html
+          <IfModule mod_headers.c>
+          Header always set Cache-Control "no-cache, must-revalidate" "expr=%{REQUEST_URI} =~ m#(/|\.html)$#"
+          </IfModule>
+          EOF
+          echo "$(find . -type f | wc -l) files, $(du -sh . | cut -f1)"
+
+      - name: Upload by SFTP
+        env:
+          KEY: ${{ secrets.BLUEHOST_SSH_KEY }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
+          printf '%s\n' "$HOST_KEY" > ~/.ssh/known_hosts
+          cd site
+          {
+            echo "-mkdir $FOLDER"
+            find . -mindepth 1 -type d | sed 's#^\./##' | sort | while read -r d; do echo "-mkdir \"$FOLDER/$d\""; done
+            find . -type f | sed 's#^\./##' | sort | while read -r f; do echo "put \"$f\" \"$FOLDER/$f\""; done
+          } > ../upload.sftp
+          sftp -i ~/.ssh/deploy -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes \
+               -b ../upload.sftp "$HOST" > ../upload.log 2>&1 || { tail -30 ../upload.log; exit 1; }
+          echo "Uploaded $(grep -c '^put' ../upload.sftp) files to https://johnklein.lol/${FOLDER#public_html/}/"
+
+      - name: Remove the key
+        if: always()
+        run: rm -f ~/.ssh/deploy

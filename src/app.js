@@ -13,7 +13,7 @@ const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 // The engine keeps its own units (harp sizes in inches, case sizes in millimetres). The page shows — and takes — every
 // length in whichever the person picks. Slicer settings (nozzle, layer height, filament) stay in millimetres, as
 // every slicer has them.
-const NATIVE = { len: 'in', wid: 'in', span: 'in', trig: 'in', tail: 'in', arm: 'mm', thick: 'mm', wall: 'mm', clr: 'mm', pgap: 'mm' };
+const NATIVE = { len: 'in', wid: 'in', span: 'in', trig: 'in', tail: 'in', arm: 'mm', thick: 'mm', wall: 'mm', clr: 'mm', pgap: 'mm', csW: 'mm', csT: 'mm', csL: 'mm' };
 const LEN_IDS = Object.keys(NATIVE);
 let units = (() => { try { const u = localStorage.getItem('jhcg-units'); if (u === 'mm' || u === 'in') return u; } catch (e) { /* no storage here */ } return /^en-(US|LR)\b/i.test(navigator.language || '') ? 'in' : 'mm'; })();
 state.units = units;
@@ -132,6 +132,10 @@ const STYLES = [
     '<svg viewBox="0 0 56 36" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><path d="M21 34L28 4l7 30"/><path d="M28 5l11 29" opacity=".45"/><path d="M15 24h26v3H15z"/><circle cx="28" cy="17.5" r="3.4"/><path d="M26.3 14.6L27.2 8M29.7 14.6L28.8 8"/></svg>'],
   ['easels', 'Easel for several', 'The same easel made long: two to six harps in a row, each in its own bay under a shared top rail.', '',
     '<svg viewBox="0 0 56 36" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><path d="M5 7h46"/><path d="M9 34l5-27 5 27M23 34l5-27 5 27M37 34l5-27 5 27"/><path d="M4 24h48v3H4z"/></svg>'],
+  ['cstand', 'Case stand', 'Stands a harp in its case. The case drops into a cradle cut to its own end and leans back against the back.', '',
+    '<svg viewBox="0 0 56 36" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><path d="M15 26V14a13 13 0 0 1 26 0v12" opacity=".45"/><path d="M21.5 12a6.5 6.5 0 0 1 13 0v12a6.5 6.5 0 0 1-13 0z"/><path d="M6 26h13a9 6 0 0 0 18 0h13v7H6z"/></svg>'],
+  ['couch', 'Case couch', 'Lays cases side by side on a little sofa, tipped up toward you, each in a pocket cut to its own outline. For a table people look down on.', '',
+    '<svg viewBox="0 0 56 36" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><path d="M4 33h48"/><path d="M8 33V20h40v13" opacity=".45"/><path d="M10 20l3-11h30l3 11"/><path d="M13 9V5h30v4"/><path d="M4 31V16a3 3 0 0 1 6 0v4M52 31V16a3 3 0 0 0-6 0v4"/><path d="M20 19l2-8M28 19V11M36 19l-2-8" opacity=".6"/></svg>'],
   ['multi', 'Collector rack', 'Two to five pockets in a row, sharing turn-buttons between neighbours. For a shelf or a gig bag.', '',
     '<svg viewBox="0 0 56 36" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M4 26h48v5H4z"/><path d="M6 26V15h44v11"/><path d="M6 15c0-3 2-4 5-4h5v15M20 11h6v15M36 11h4v15"/><path d="M11 20h4M23 20h6M41 20h4" stroke-width="3" stroke-linecap="round"/></svg>'],
 ];
@@ -153,6 +157,7 @@ const HOLDS = [
 ];
 let style = 'deck', preset = 'bowM', shape = 'round', hold = 'bladeSide';
 let deco = 'none', cut = 'relief', proc = 'fdm', dseed = 1, finish = 'charcoal';
+let sfor = 'deck', csEnd = 'round'; // the case stand: which case it holds, and for a case of your own, the shape of its end
 let shopPicked = false; // the print shop's material has to be picked in the shop panel before its files are saved
 const DECOS = [
   ['none', 'Plain', 'Just the shell. Prints fastest.',
@@ -188,6 +193,11 @@ Object.entries(PRESETS).forEach(([k, p]) => {
   presetsEl.appendChild(b);
 });
 const isEasel = () => style === 'easel' || style === 'easels';
+const CASE4 = ['deck', 'sleeve', 'clam', 'pendant'];
+const isHolder = () => style === 'cstand' || style === 'couch'; // stands that hold a harp in its case
+const isStand = () => isEasel() || isHolder();
+// the case being designed: the chosen case style, or the case the case stand holds (none for the easels or your own case)
+const caseStyle = () => isHolder() ? (CASE4.includes(sfor) ? sfor : null) : isEasel() ? null : style;
 const DIMS = ['len', 'wid', 'span', 'arm', 'trig', 'tail', 'thick'];
 function applyPreset(k) { const p = PRESETS[k]; if (!p) return; preset = k; shape = p.shape; DIMS.forEach(id => { setv(id, p[id] ?? (id === 'thick' ? 4 : 0)); }); }
 function syncPresets() { [...presetsEl.children].forEach(b => b.setAttribute('aria-pressed', String(!state.trace && b.dataset.k === preset))); }
@@ -196,7 +206,7 @@ const stylesEl = $('styles');
 STYLES.forEach(([k, n, d, p, svg]) => {
   const b = document.createElement('button'); b.type = 'button'; b.className = 'style'; b.dataset.k = k;
   b.innerHTML = `${svg}<span><span class="n">${n}</span><br><span class="d">${d}</span></span>`;
-  b.addEventListener('click', () => { style = k; rebuildUI(); });
+  b.addEventListener('click', () => { if ((k === 'cstand' || k === 'couch') && CASE4.includes(style)) sfor = style; if (k === 'couch' && style !== 'couch' && getv('csN') < 2) setv('csN', 3); style = k; rebuildUI(); }); // a stand for the case just designed
   stylesEl.appendChild(b);
 });
 function syncStyles() { [...stylesEl.children].forEach(b => b.setAttribute('aria-pressed', String(b.dataset.k === style))); [...holdsEl.children].forEach(b => b.setAttribute('aria-pressed', String(b.dataset.k === hold))); }
@@ -249,8 +259,11 @@ function syncDeco() {
   $('deco-hint').textContent = deco === 'none' ? '' : 'Same pattern, a new drawing.';
 }
 
-const ids = ['len', 'wid', 'span', 'trig', 'thick', 'arm', 'tail', 'hood', 'wall', 'clr', 'pgap', 'bays', 'open', 'lean', 'eaN'];
-const fmt = { ...Object.fromEntries(LEN_IDS.map(id => [id, v => fmtLen(id, v)])), hood: v => v + ' %', bays: v => v + '', open: v => v + '°', lean: v => v + '°', eaN: v => v + '' };
+const ids = ['len', 'wid', 'span', 'trig', 'thick', 'arm', 'tail', 'hood', 'wall', 'clr', 'pgap', 'bays', 'open', 'lean', 'eaN', 'csW', 'csT', 'csL', 'csN', 'tilt'];
+const fmt = { ...Object.fromEntries(LEN_IDS.map(id => [id, v => fmtLen(id, v)])), hood: v => v + ' %', bays: v => v + '', open: v => v + '°', lean: v => v + '°', eaN: v => v + '', csN: v => v + '', tilt: v => v + '°' };
+const SFORS = [['deck', 'Deck'], ['sleeve', 'Sleeve'], ['clam', 'Clam'], ['pendant', 'Pendant'], ['own', 'Your own']];
+segs($('sfors'), SFORS, () => sfor, k => { sfor = k; });
+segs($('csEnds'), [['round', 'Rounded', 'a half-moon cradle'], ['square', 'Square', 'a square cradle']], () => csEnd, k => { csEnd = k; });
 
 function setTraced(on) {
   document.querySelectorAll('.param').forEach(el => el.hidden = on);
@@ -269,7 +282,7 @@ const setStatus = (msg, err) => { const s = $('status'); s.textContent = msg; s.
 let lastEasel = false; const HINT_CASE = $('hint').textContent;
 let first = true, current = null, lastDims = null, lastReport = null, lastOpen = 0, lastStyle = '';
 function params() {
-  const P = { style, shape, hold, deco, cut, proc, dseed, harp: $('harp').checked, bail: $('bail').checked, roof: $('roof').checked, mono: '', accentHex: '#d8b064' };
+  const P = { style, shape, hold, deco, cut, proc, dseed, sfor, csEnd, harp: $('harp').checked, bail: $('bail').checked, roof: $('roof').checked, mono: '', accentHex: '#d8b064' };
   ids.forEach(id => { P[id] = getv(id); }); P.units = units;
   P.gap = P.pgap;
   return P;
@@ -279,12 +292,22 @@ function rebuild(draft) {
   const P = params(); if (draft) P.deco = 'none'; // while a slider is moving, skip the ornament; it is drawn once the slider stops
   ids.forEach(id => { const o = $('o-' + id); if (o) o.textContent = fmt[id](P[id]); });
   document.querySelectorAll('.only-multi').forEach(el => el.hidden = style !== 'multi');
+  const cst = caseStyle();
   document.querySelectorAll('.only-clam').forEach(el => el.hidden = style !== 'clam');
-  document.querySelectorAll('.only-roof').forEach(el => el.hidden = !(style === 'deck' || style === 'pendant' || style === 'multi'));
-  document.querySelectorAll('.only-hold').forEach(el => el.hidden = !(style === 'deck' || style === 'pendant'));
-  document.querySelectorAll('.only-easel').forEach(el => el.hidden = !isEasel());
+  document.querySelectorAll('.only-roof').forEach(el => el.hidden = !(cst === 'deck' || cst === 'pendant' || cst === 'multi'));
+  document.querySelectorAll('.only-hold').forEach(el => el.hidden = !(cst === 'deck' || cst === 'pendant'));
+  document.querySelectorAll('.only-lean').forEach(el => el.hidden = !isStand() || style === 'couch');
+  document.querySelectorAll('.only-couch').forEach(el => el.hidden = style !== 'couch');
   document.querySelectorAll('.only-easels').forEach(el => el.hidden = style !== 'easels');
-  document.querySelectorAll('.only-case').forEach(el => el.hidden = isEasel());
+  document.querySelectorAll('.only-cstand').forEach(el => el.hidden = !isHolder());
+  document.querySelectorAll('.only-cstand-own').forEach(el => el.hidden = !(isHolder() && sfor === 'own'));
+  document.querySelectorAll('.only-case').forEach(el => el.hidden = !cst);
+  document.querySelectorAll('.only-casefit').forEach(el => el.hidden = isStand());
+  [...$('sfors').children].forEach(b => b.setAttribute('aria-pressed', String(b.dataset.k === sfor)));
+  [...$('csEnds').children].forEach(b => b.setAttribute('aria-pressed', String(b.dataset.k === csEnd)));
+  const sn = $('standnote'); sn.hidden = !isStand();
+  sn.textContent = isEasel() ? 'The patterns are cut into the top of a case. The easels print plain.' : cst ? 'A pattern chosen here goes on the case in the stand. The stand itself prints plain.' : 'The stand prints plain.';
+  $('harp-lbl').textContent = isHolder() ? (getv('csN') > 1 ? 'Show cases' : 'Show case') : 'Show harp';
   if (style !== lastStyle) { state.locks.fill(true); lastStyle = style; }
   if (style === 'clam') { if (P.open > 5) state.locks[0] = false; else if (lastOpen > 5) state.locks[0] = true; }
   lastOpen = style === 'clam' ? P.open : 0;
@@ -294,10 +317,10 @@ function rebuild(draft) {
   catch (e) { console.error(e); setStatus('That combination could not be built (' + (e.message || e) + '). The previous case is still shown — try a different setting.', true); return false; }
   current = g; lastDims = dims; lastReport = report; window.__scene = g; window.__report = report; window.__engine = { toSTL, toOBJ, build, THREE, state, printMeshes, solidPieces, piecesToSTL, surfaceCount, manifoldReady }; window.__stage = stage;
   // a stand is seen from the front, a little to one side; a case from above
-  const easelNow = isEasel(), turned = easelNow !== lastEasel; lastEasel = easelNow;
-  stage.viewDir = easelNow ? new THREE.Vector3(-0.34, 0.26, 1) : null;
+  const easelNow = isStand(), turned = easelNow !== lastEasel; lastEasel = easelNow;
+  stage.viewDir = style === 'couch' ? new THREE.Vector3(-0.3, 0.95, 1) : easelNow ? new THREE.Vector3(-0.34, 0.26, 1) : null;
   stage.setObject(g, !first && !turned);
-  $('hint').textContent = easelNow ? 'Drag to spin it around. The harp stands bow down on the ledge and leans back against the two legs.' : HINT_CASE;
+  $('hint').textContent = style === 'couch' ? 'Drag to spin it around. Each case lies in a pocket cut to its own outline, bow end toward you, tipped up so you look down on it.' : style === 'cstand' ? 'Drag to spin it around. The case stands in a cradle cut to its own end and leans back against the back.' : easelNow ? 'Drag to spin it around. The harp stands bow down on the ledge and leans back against the two legs.' : HINT_CASE;
   first = false;
   const dv = v => units === 'mm' ? v.toFixed(0) : (v / IN).toFixed(2);
   $('dims').innerHTML = `<b>${dv(dims.L)} × ${dv(dims.W)} × ${dv(dims.D)} ${units === 'mm' ? 'mm' : 'in'}</b><br>outside`;
@@ -307,7 +330,10 @@ function rebuild(draft) {
   const holdName = { bladeSide: 'two hidden blades (side thumbs)', bladeTop: 'two hidden blades (top sliders)', spine: 'a spine bolt at the cord end', twin: 'twin bolts across the bow', lash: 'a cord of your own through the lash slots', slide: 'a cover that slides over the bow', swing: 'two turn-buttons' }[hold];
   const held = { deck: holdName + (P.roof ? ' and the hood roof' : ', with open walls round the reed tip'), sleeve: 'a turn-button gate at the mouth', clam: 'a hinged lid with a sliding bolt', pendant: holdName + ' over a windowed floor', multi: 'shared turn-buttons' }[style];
   const dName = deco === 'none' ? '' : `, ${{ relief: 'raised', engrave: 'engraved', pierce: 'pierced' }[cut]} ${{ damascus: 'Damascus', scroll: 'scrollwork', flowers: 'flowering vine', seigaiha: 'seigaiha waves' }[deco]}`;
-  $('summary').innerHTML = isEasel()
+  const nC = Math.round(P.csN), size3 = units === 'mm' ? `${P.csW.toFixed(0)} × ${P.csT.toFixed(0)} × ${P.csL.toFixed(0)} mm` : `${(P.csW / IN).toFixed(2)} × ${(P.csT / IN).toFixed(2)} × ${(P.csL / IN).toFixed(2)} in`;
+  const cName = (STYLES.find(s => s[0] === sfor) || ['', ''])[1].toLowerCase(), cNames = { 'open deck': 'open decks', 'slide sleeve': 'slide sleeves', 'hinged clamshell': 'hinged clamshells', pendant: 'pendants' }[cName] || cName;
+  const forName = sfor === 'own' ? (nC > 1 ? `${nC} cases of your own, ${size3}` : `your own ${size3} case`) : `${nC > 1 ? nC + ' ' + cNames : 'the ' + cName} for ${harpName}`;
+  $('summary').innerHTML = style === 'couch' ? `<em>Case couch</em> holding ${forName}, tipped up ${P.tilt}°.` : style === 'cstand' ? `<em>Case stand</em> holding ${forName}, leaning back ${P.lean}°.` : isEasel()
     ? (style === 'easels' ? `<em>Easel</em> for ${P.eaN} × ${harpName}, leaning back ${P.lean}°.` : `<em>${sName}</em> for ${harpName}, leaning back ${P.lean}°.`)
     : `<em>${sName}</em> for ${harpName}${style === 'multi' ? ` × ${P.bays}` : ''}, held by ${held}${P.bail ? ', with a bail' : ''}${dName}.`;
   document.querySelectorAll('.only-buttons').forEach(el => el.hidden = state.buttons.length === 0); // cord lashing has nothing to latch
@@ -406,7 +432,9 @@ function designCode() {
   q.set('style', style); if (preset && !state.trace) q.set('preset', preset); q.set('shape', shape); q.set('hold', hold);
   ['len', 'wid', 'span', 'arm', 'trig', 'thick', 'tail', 'hood', 'wall', 'clr', 'pgap'].forEach(id => q.set(id, String(+getv(id).toFixed(4))));
   if (style === 'multi') q.set('bays', $('bays').value);
-  if (isEasel()) q.set('lean', $('lean').value);
+  if (isStand() && style !== 'couch') q.set('lean', $('lean').value);
+  if (style === 'couch') q.set('tilt', $('tilt').value);
+  if (isHolder()) { q.set('sfor', sfor); q.set('csN', $('csN').value); if (sfor === 'own') { ['csW', 'csT', 'csL'].forEach(id => q.set(id, String(+getv(id).toFixed(2)))); q.set('csEnd', csEnd); } }
   if (style === 'easels') q.set('eaN', $('eaN').value);
   if (style === 'clam') q.set('open', $('open').value);
   if (!P.bail) q.set('bail', '0');
@@ -430,9 +458,11 @@ function readState(str) {
   if (!(Q.has('style') || Q.has('len') || Q.has('preset'))) return false;
   if (Q.get('style') && STYLES.some(s => s[0] === Q.get('style'))) style = Q.get('style');
   applyPreset(Q.get('preset') || (preset || 'bowM'));
-  ['len', 'wid', 'span', 'arm', 'trig', 'thick', 'tail', 'hood', 'wall', 'clr', 'pgap', 'bays', 'open', 'lean', 'eaN'].forEach(id => { if (Q.get(id) !== null && !isNaN(+Q.get(id))) setv(id, +Q.get(id)); });
+  ['len', 'wid', 'span', 'arm', 'trig', 'thick', 'tail', 'hood', 'wall', 'clr', 'pgap', 'bays', 'open', 'lean', 'eaN', 'csW', 'csT', 'csL', 'csN', 'tilt'].forEach(id => { if (Q.get(id) !== null && !isNaN(+Q.get(id))) setv(id, +Q.get(id)); });
   if (Q.get('shape') && SHAPE_KEYS.includes(Q.get('shape'))) shape = Q.get('shape');
   if (Q.get('hold') && HOLDS.some(h => h[0] === Q.get('hold'))) hold = Q.get('hold');
+  if (SFORS.some(f => f[0] === Q.get('sfor'))) sfor = Q.get('sfor');
+  csEnd = Q.get('csEnd') === 'square' ? 'square' : 'round';
   if (customised()) preset = '';
   $('bail').checked = Q.get('bail') !== '0';
   $('roof').checked = Q.get('roof') !== '0';
@@ -493,6 +523,31 @@ $('untrace').addEventListener('click', () => { state.trace = null; setTraced(fal
 const holdName2 = () => HOLDS.find(h => h[0] === hold)[1];
 function settingsCard() {
   const P = params(), sName = STYLES.find(s => s[0] === style)[1];
+  const caseLine = () => sfor === 'own' ? `Case         your own: ${L(P.csW)} wide × ${L(P.csT)} thick × ${L(P.csL)} long, ${csEnd === 'square' ? 'square' : 'rounded'} ends`
+    : `Case         ${STYLES.find(s => s[0] === sfor)[1]}${(sfor === 'deck' || sfor === 'pendant') ? ' · held by ' + holdName2() : ''}, for ${state.trace ? 'a harp traced from a photo' : (PRESETS[preset] && !customised() ? PRESETS[preset].name : 'a custom ' + shape + ' bow harp')}`;
+  if (style === 'couch') return [
+    'JAW HARP CASE GENERATOR — CASE COUCH', '',
+    `Style        Case couch${P.csN > 1 ? ` · ${P.csN} cases` : ''} · tipped up ${P.tilt}° from flat`,
+    caseLine(),
+    `Couch        ${L(lastDims.L)} wide × ${L(lastDims.W)} deep × ${L(lastDims.D)} tall`,
+    `Printed in   ${proc === 'resin' ? 'resin (SLA / MSLA): a tough or ABS-like resin, not standard, which is brittle' : 'filament (FDM)'}`, '',
+    `${fileTag()}.stl   one solid piece, z-up, millimetres. Print it as it sits on the table, flat on the bed, no supports. It is a solid wedge underneath: ordinary infill (10–15 %) is plenty.`,
+    'case.obj     the same parts named (case.mtl), y-up, millimetres.',
+    'The cases are preview only and are not in these files. Lay each case on its back in its pocket, bow end down the slope.', '',
+    'Design code (paste it under "Load a design code" to reopen this exact couch): ' + designCode(),
+  ].join('\n');
+  if (style === 'cstand') return [
+    'JAW HARP CASE GENERATOR — CASE STAND', '',
+    `Style        Case stand${P.csN > 1 ? ` · ${P.csN} cases` : ''} · leaning back ${P.lean}°`,
+    sfor === 'own' ? `Case         your own: ${L(P.csW)} wide × ${L(P.csT)} thick × ${L(P.csL)} long, ${csEnd === 'square' ? 'square' : 'rounded'} end`
+      : `Case         ${STYLES.find(s => s[0] === sfor)[1]}${(sfor === 'deck' || sfor === 'pendant') ? ' · held by ' + holdName2() : ''}, for ${state.trace ? 'a harp traced from a photo' : (PRESETS[preset] && !customised() ? PRESETS[preset].name : 'a custom ' + shape + ' bow harp')}`,
+    `Stand        ${L(lastDims.L)} wide × ${L(lastDims.W)} deep × ${L(lastDims.D)} tall`,
+    `Printed in   ${proc === 'resin' ? 'resin (SLA / MSLA): a tough or ABS-like resin, not standard, which is brittle' : 'filament (FDM)'}`, '',
+    `${fileTag()}.stl   one solid piece, z-up, millimetres. Print it standing up exactly as it stands on the shelf, no supports: the back and the cradle's front wall lean back ${P.lean}°.`,
+    'case.obj     the same parts named (case.mtl), y-up, millimetres.',
+    'The case is preview only and is not in these files. Drop it into the cradle on the end without a tab and let it lean back against the back.', '',
+    'Design code (paste it under "Load a design code" to reopen this exact stand): ' + designCode(),
+  ].join('\n');
   if (isEasel()) return [
     'JAW HARP CASE GENERATOR — EASEL STAND', '',
     `Style        ${sName}${style === 'easels' ? ` · ${P.eaN} harps` : ''} · leaning back ${P.lean}°`,
@@ -528,7 +583,11 @@ function settingsCard() {
     'Design code (paste it under "Load a design code" to reopen this exact case): ' + designCode(),
   ].join('\n');
 }
-const fileTag = () => `jaw-harp-${isEasel() ? (style === 'easels' ? 'easel-x' + Math.round(getv('eaN')) : 'easel') : 'case-' + style}-${state.trace ? 'traced' : (preset || shape)}`;
+const fileTag = () => {
+  const n = Math.round(getv('csN')), harpTag = state.trace ? 'traced' : (preset || shape);
+  if (isHolder()) return `jaw-harp-case-${style === 'couch' ? 'couch' : 'stand'}-${sfor === 'own' ? 'own' : sfor + '-' + harpTag}${n > 1 ? '-x' + n : ''}`;
+  return `jaw-harp-${isEasel() ? (style === 'easels' ? 'easel-x' + Math.round(getv('eaN')) : 'easel') : 'case-' + style}-${harpTag}`;
+};
 // the print files: STL(s) for the slicer, and — on request — everything as one zip
 function buildPrintModel(shop) {
   const saved = state.locks.slice(); state.locks.fill(true); // print pose: every button locked (detent engaged), lid closed, no harp
@@ -615,12 +674,12 @@ function renderShopMat() {
   const n = $('shopmatnote');
   if (!shopPicked) { n.textContent = 'The pattern\'s finest detail and the cover\'s fit are sized for the material, so the files wait until you pick.'; return; }
   const r = proc === 'resin', parts = [];
-  if (deco !== 'none' && !isEasel()) parts.push(r ? `pattern detail down to ${L(0.5, 2)}` : `pattern detail no finer than ${L(0.85, 2)}, for a 0.4 mm nozzle`);
+  if (deco !== 'none' && !isStand()) parts.push(r ? `pattern detail down to ${L(0.5, 2)}` : `pattern detail no finer than ${L(0.85, 2)}, for a 0.4 mm nozzle`);
   if (withCover()) parts.push(`${L(SHOP_FIT[r ? 'resin' : 'fdm'], 2)} of play round the sliding cover`);
-  parts.push(r ? 'solid right through, nothing to hollow' : isEasel() ? 'standing up as it comes, no supports' : 'flat on the bed as it comes, no supports');
+  parts.push(r ? (style === 'couch' ? 'solid right through, nothing to hollow (it is a big piece: PLA is far cheaper)' : 'solid right through, nothing to hollow') : style === 'couch' ? 'as it sits, flat on its base, no supports, ordinary infill' : isStand() ? 'standing up as it comes, no supports' : 'flat on the bed as it comes, no supports');
   n.innerHTML = `Made for ${r ? 'resin' : 'PLA'}: ${parts.join('; ')}.` + (plaFiligree() ? ' <span class="warnline">The pierced pattern over the pocket would print in mid-air in PLA: pick resin, or cut the pattern as an engraving or in relief.</span>' : '');
 }
-const shopReady = () => isEasel() || ((style === 'deck' || style === 'pendant') && (hold === 'lash' || hold === 'slide'));
+const shopReady = () => isStand() || ((style === 'deck' || style === 'pendant') && (hold === 'lash' || hold === 'slide'));
 const withCover = () => (style === 'deck' || style === 'pendant') && hold === 'slide'; // the one shop design that comes as two pieces
 function shopWhy() {
   const what = style === 'clam' ? 'The bolt on the lid prints inside its channel'
@@ -640,7 +699,7 @@ function renderOrderNote(P) {
   if (!shopPicked) { note.innerHTML = ''; return; }
   note.innerHTML = (proc === 'resin'
     ? '<b>What to choose there:</b> resin (SLA, DLP or MSLA), and a tough or ABS-like resin if they offer one — standard resin is brittle and a case gets dropped. It is a solid part with no hidden spaces: ask them not to hollow it.'
-    : `<b>What to choose there:</b> FDM in PLA, 0.2 mm layers, 0.4 mm nozzle. It prints ${isEasel() ? 'standing up' : 'flat on the bed'} as the file sits, with no supports.`)
+    : `<b>What to choose there:</b> FDM in PLA, 0.2 mm layers, 0.4 mm nozzle. It prints ${style === 'couch' ? 'flat on its base' : isStand() ? 'standing up' : 'flat on the bed'} as the file sits, with no supports.`)
     + (two ? ' The cover is its own file: upload both, as two parts of one order.' : '');
 }
 // The clean-up runs on WebAssembly. A page embedded by a host that forbids it cannot make shop files, so the panel
@@ -668,14 +727,14 @@ async function shopFiles() {
   if (keep.length !== want) throw new Error(`the model came out as ${keep.length} pieces instead of ${want}`);
   if (keep.some(q => surfaceCount(q) > 1)) throw new Error('the model has a closed space inside it');
   const mat = proc === 'resin' ? 'resin' : 'pla';
-  const stls = keep.map((q, i) => [`${tag}-${mat}-${isEasel() ? 'stand' : i === 0 ? 'case' : 'cover'}.stl`, piecesToSTL([q], [], true)]);
+  const stls = keep.map((q, i) => [`${tag}-${mat}-${isStand() ? 'stand' : i === 0 ? 'case' : 'cover'}.stl`, piecesToSTL([q], [], true)]);
   return { g, tag: tag + '-' + mat, stls };
 }
 function shopZip(f) {
   const files = {}; f.stls.forEach(([n, buf]) => { files[n] = new Uint8Array(buf.slice(0)); });
   const card = ['JAW HARP CASE — FILES FOR A PRINT SHOP', '', ...f.stls.map(([n]) => n), '',
     'Each file is one closed, solid piece in millimetres: no loose parts, no parts printed inside other parts, no enclosed hollows.',
-    f.stls.length > 1 ? 'The cover is a separate part that slides onto the case after printing.' : isEasel() ? 'The stand is a single part. It prints standing up, as it stands, with no supports.' : 'The case is a single part.', '',
+    f.stls.length > 1 ? 'The cover is a separate part that slides onto the case after printing.' : style === 'couch' ? 'The couch is a single part. It prints as it sits, flat on its base, with no supports; it is solid underneath, so ordinary infill is plenty.' : isStand() ? 'The stand is a single part. It prints standing up, as it stands, with no supports.' : 'The case is a single part.', '',
     proc === 'resin'
       ? 'Made for resin (SLA / DLP / MSLA). A tough or ABS-like resin if you have one. Print it solid: please do not hollow it.'
       : 'Made for PLA on an FDM printer: 0.2 mm layers, 0.4 mm nozzle, flat on the bed as it sits in the file, no supports.', '',

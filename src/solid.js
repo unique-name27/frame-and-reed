@@ -126,8 +126,34 @@ export function piecesToSTL(pieces, raw = [], center = false) {
   const hdr = 'Jaw harp case, millimetres, solid'; for (let i = 0; i < 80; i++) dv.setUint8(i, i < hdr.length ? hdr.charCodeAt(i) : 0);
   let off = 84, count = 0;
   const P = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+  // Corners closer than 0.00001 mm are one corner: readers weld them (trimesh at 1e-8), and a triangle whose corners weld
+  // together is then no triangle, its edge used by four faces. So they are welded here first (touching parts were already
+  // moved 0.002 mm apart, far more than this), and what collapses goes: a triangle with two corners now the same, and a
+  // face together with the same face turned over (a flat pillow with no inside). The surface stays closed without them.
+  const EPS = 1e-5;
+  for (const q of all) {
+    const nv = q.verts.length / q.np, par = new Int32Array(nv).map((_, i) => i), V = i => q.verts[i * q.np];
+    const find = i => { while (par[i] !== i) { par[i] = par[par[i]]; i = par[i]; } return i; };
+    const ord = Array.from({ length: nv }, (_, i) => i).sort((i, j) => V(i) - V(j));
+    for (let a = 0; a < nv; a++) {
+      const i = ord[a], pi = i * q.np;
+      for (let b = a + 1; b < nv && V(ord[b]) - V(i) <= EPS; b++) {
+        const j = ord[b], pj = j * q.np;
+        if (Math.abs(q.verts[pi + 1] - q.verts[pj + 1]) <= EPS && Math.abs(q.verts[pi + 2] - q.verts[pj + 2]) <= EPS) { const ri = find(i), rj = find(j); if (ri !== rj) par[Math.max(ri, rj)] = Math.min(ri, rj); }
+      }
+    }
+    q.root = find; q.skip = new Set();
+    const seen = new Map();
+    for (let t = 0; t < q.tris.length; t += 3) {
+      const k = [find(q.tris[t]), find(q.tris[t + 1]), find(q.tris[t + 2])];
+      if (k[0] === k[1] || k[1] === k[2] || k[0] === k[2]) { q.skip.add(t); continue; }
+      const r = k.indexOf(Math.min(...k)), fk = `${k[r]} ${k[(r + 1) % 3]} ${k[(r + 2) % 3]}`, bk = `${k[r]} ${k[(r + 2) % 3]} ${k[(r + 1) % 3]}`, bb = seen.get(bk);
+      if (bb && bb.length) { q.skip.add(bb.pop()); q.skip.add(t); } else { if (!seen.has(fk)) seen.set(fk, []); seen.get(fk).push(t); }
+    }
+  }
   for (const q of all) for (let t = 0; t < q.tris.length; t += 3) {
-    for (let k = 0; k < 3; k++) { const i = q.tris[t + k] * q.np; P[3 * k] = q.verts[i] - cx; P[3 * k + 1] = -(q.verts[i + 2] - cz); P[3 * k + 2] = q.verts[i + 1] - yMin; } // (x, y, z) → (x, −z, y): z up
+    if (q.skip.has(t)) continue;
+    for (let k = 0; k < 3; k++) { const i = q.root(q.tris[t + k]) * q.np; P[3 * k] = q.verts[i] - cx; P[3 * k + 1] = -(q.verts[i + 2] - cz); P[3 * k + 2] = q.verts[i + 1] - yMin; } // (x, y, z) → (x, −z, y): z up
     const ux = P[3] - P[0], uy = P[4] - P[1], uz = P[5] - P[2], vx = P[6] - P[0], vy = P[7] - P[1], vz = P[8] - P[2];
     // a sliver triangle stays in: dropping it would leave a hole the size of that sliver in an otherwise closed surface
     let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; const l = Math.hypot(nx, ny, nz);

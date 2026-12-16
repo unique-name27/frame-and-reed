@@ -647,6 +647,8 @@ function fitOutline(outline, allowance = PHOTO_ALLOWANCE, sigma = 1.8) {
 }
 export function build(P) {
   sinkFloor = 0.01; // a build that threw part-way through a clamshell lid must not leave the next one unsunk
+  if (P.style === 'cstand') return buildCaseStand(P);
+  if (P.style === 'couch') return buildCouch(P);
   const style = P.style, tH = P.trig * IN, wall = P.wall, clr = P.clr, floorT = 3, frameH = Math.min(10, Math.max(2, +P.thick || 4)), bevel = 1.6, feltT = 0.6;
   // print-in-place: every moving part is separated from the body by `gap` of air; the captive head lives in a chamber between yC0 and yC1
   const gap = Math.min(0.6, Math.max(0.3, P.gap || 0.4)), pegR = 2, headR = 3, headH = 1.6, chamR = headR + gap, yC0 = floorT, chamH = headH + 2 * gap, yC1 = yC0 + chamH;
@@ -1039,7 +1041,9 @@ export function build(P) {
     if (o.userData && o.userData.slide) { o.userData.base *= 0.001; o.userData.open *= 0.001; }
   });
   const report = fitReport({ decoNotes, P, style, traced, trace, hb0, pb, zStep, zRoof, slideOut, trigger, tH, frameH, frameT, clr, floorT, feltT, Dlow, D, roofed, zRing, bowB, pocketMask, harpPocketMask, bayX, R, zc, holdKind });
-  return { g, dims: { L: ob.maxZ - ob.minZ, W: ob.maxX - ob.minX, D: style === 'clam' ? D + 3 : D }, report };
+  // which end of the case carries a tab (bail, bolt keeper): the case stand stands the case on the other end
+  const tabEnd = (P.bail || style === 'clam' || holdKind === 'spine') ? bailEnd : 0;
+  return { g, dims: { L: ob.maxZ - ob.minZ, W: ob.maxX - ob.minX, D: style === 'clam' ? D + 3 : D }, report, tabEnd };
 }
 
 // The harp itself, for the preview only: frame, reed, rivet block and trigger, lying flat with its underside at y0
@@ -1235,6 +1239,432 @@ function buildEasel(P, H) {
   return { g, dims, report: { checks, easel: { n, lean, margin, reach, clear, bridge, ledgeD } } };
 }
 
+// ---------------- case stand: a harp in its case, standing up on a shelf ----------------
+// A base with a back that leans back, and a cradle cut into the base to the shape of the case's own end — a half moon for
+// a round end — so the case drops in, can't slide, and leans back against the back. The case is the one this page
+// builds for the harp (any of the four cases, with every setting it has), or one of your own given by its size. The
+// cradle is the case's end outline, grown by a little room, swept straight through the case's thickness along the lean.
+// The stand is one solid built from convex pieces: a block behind the cradle, a wall in front of it, slices under it that
+// follow the end's shape, and the back. It prints as it stands, with no supports: the back leans back by the lean angle,
+// the cradle's front wall leans the same way, and nothing reaches out over air.
+export const CSTAND = { c: 1.2, depth: 12, floor: 3, lipT: 4, backT: 3.2, gap: 10, side: 4, ch: 1.5, panelCh: 8, step: 1 };
+const CASE_STYLES = ['deck', 'sleeve', 'clam', 'pendant'];
+function clipHalf(poly, a, b, k) { // keep the part of a polygon of [Y, Z] points where a*Y + b*Z + k <= 0
+  const out = [], f = q => a * q[0] + b * q[1] + k;
+  for (let i = 0; i < poly.length; i++) {
+    const p = poly[i], q = poly[(i + 1) % poly.length], fp = f(p), fq = f(q);
+    if (fp <= 0) out.push(p);
+    if ((fp < 0 && fq > 0) || (fp > 0 && fq < 0)) { const t = fp / (fp - fq); out.push([p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1])]); }
+  }
+  return out;
+}
+// the case a stand holds, for the stands: one of the generator's cases built as designed, or a plain stand-in for a case
+// of your own. Returns its preview group (in metres), and its pieces' vertices and its triangles in mm, in the case's
+// own frame: x across, y up from its floor, z along it with the harp's trigger toward +z.
+function standCase(P, own) {
+  let caseG = null, tabEnd = 0;
+  const parts = []; // the vertices of every piece of the case, one list per piece
+  if (!own) {
+    const sub = build({ ...P, style: P.sfor, printPose: false, open: 0, shop: false });
+    state.buttons.length = 0; state.lidGroup = null; state.harpGroup = null; // the case on show is not a working case
+    caseG = sub.g; tabEnd = sub.tabEnd || 0;
+    caseG.updateMatrixWorld(true);
+    const v = new THREE.Vector3();
+    caseG.traverse(o => {
+      if (!o.isMesh) return;
+      for (let q = o; q && q !== caseG; q = q.parent) if (isHarp(q) || /^lining|^monogram/.test(q.name)) return;
+      const pos = o.geometry.attributes.position, pts = [];
+      for (let i = 0; i < pos.count; i++) { v.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld).multiplyScalar(1000); pts.push([v.x, v.y, v.z]); }
+      if (pts.length) parts.push(pts);
+    });
+    const caseMat = new THREE.MeshStandardMaterial({ color: 0xc9c2b4, roughness: 0.6, metalness: 0.02 }); caseMat.name = 'case-preview';
+    caseG.traverse(o => { if (o.isMesh && o.material === mats.body) o.material = caseMat; });
+  } else {
+    const W = Math.max(15, +P.csW || 40), T = Math.max(5, +P.csT || 20), L = Math.max(40, +P.csL || 120), round = P.csEnd !== 'square';
+    const r = round ? W / 2 - 0.01 : Math.min(3, W / 4), outline = [];
+    const arc = (cx, cz, a0, a1) => { for (let i = 0; i <= 16; i++) { const a = a0 + (a1 - a0) * i / 16; outline.push({ x: cx + r * Math.cos(a), z: cz + r * Math.sin(a) }); } };
+    arc(W / 2 - r, r, -Math.PI / 2, 0); arc(W / 2 - r, L - r, 0, Math.PI / 2); arc(-W / 2 + r, L - r, Math.PI / 2, Math.PI); arc(-W / 2 + r, r, Math.PI, Math.PI * 1.5);
+    parts.push(outline.flatMap(p => [[p.x, 0, p.z], [p.x, T, p.z]]));
+    const wood = new THREE.MeshStandardMaterial({ color: 0x9b6b43, roughness: 0.75, metalness: 0 }); wood.name = 'case-preview';
+    caseG = new THREE.Group(); caseG.add(slab(shapeOf(outline), T, 0, wood, 'own-case'));
+    caseG.traverse(o => { if (o !== caseG) o.position.multiplyScalar(0.001); if (o.isMesh) o.geometry.scale(0.001, 0.001, 0.001); });
+  }
+  caseG.name = 'preview-case';
+  const tris = []; // every triangle of the case, in mm, for its exact outline
+  {
+    caseG.updateMatrixWorld(true);
+    const v = new THREE.Vector3();
+    caseG.traverse(o => {
+      if (!o.isMesh) return;
+      for (let q = o; q && q !== caseG; q = q.parent) if (isHarp(q) || /^lining|^monogram/.test(q.name)) return;
+      const pos = o.geometry.attributes.position, idx = o.geometry.index, cnt = idx ? idx.count : pos.count, P3 = [];
+      for (let i = 0; i < cnt; i++) { v.fromBufferAttribute(pos, idx ? idx.getX(i) : i).applyMatrix4(o.matrixWorld).multiplyScalar(1000); P3.push([v.x, v.y, v.z]); }
+      for (let i = 0; i + 2 < P3.length; i += 3) tris.push([P3[i], P3[i + 1], P3[i + 2]]);
+    });
+  }
+  return { caseG, parts, tris, tabEnd };
+}
+function buildCaseStand(P) {
+  const S = CSTAND, c = S.c, Dc = S.depth;
+  const own = !CASE_STYLES.includes(P.sfor);
+  const n = Math.max(1, Math.min(6, Math.round(+P.csN || 1)));
+  const lean = Math.max(8, Math.min(25, +P.lean || 15)), th = THREE.MathUtils.degToRad(lean), sn = Math.sin(th), cs = Math.cos(th);
+  const inch = P.units === 'in', U = (mm, d = 1) => { const v = +mm; if (!inch) return `${v.toFixed(d)} mm`; const i = v / IN; return `${i.toFixed(Math.abs(i) < 0.1 ? 3 : 2)} in`; };
+  // 1. the case, in its own frame, in mm: x across, y up from its floor, z along it (the harp's trigger toward +z)
+  const { caseG, parts, tris, tabEnd } = standCase(P, own);
+  let zLo = 1e9, zHi = -1e9, yMin = 1e9, yMax = -1e9;
+  for (const pts of parts) for (const p of pts) { zLo = Math.min(zLo, p[2]); zHi = Math.max(zHi, p[2]); yMin = Math.min(yMin, p[1]); yMax = Math.max(yMax, p[1]); }
+  // it stands on the end without a tab (the bail and the clamshell's bolt keeper stick out of one end), the bow end
+  // when both are free, since that is the roundest
+  const downBow = tabEnd !== -1;
+  const toStand = p => ({ X: downBow ? -p[0] : p[0], s: downBow ? p[2] - zLo : zHi - p[2], w: p[1] - yMin });
+  // 2. the end's shape: every piece of the case that reaches into the cradle, seen face on, grown by the room it needs
+  let Xlo = 1e9, Xhi = -1e9, T = 0;
+  const zone = Dc + 6, prims = [];
+  for (const pts of parts) {
+    const m = pts.map(toStand);
+    for (const q of m) { Xlo = Math.min(Xlo, q.X); Xhi = Math.max(Xhi, q.X); if (q.s <= zone) T = Math.max(T, q.w); }
+    if (m.some(q => q.s <= zone)) prims.push({ poly: hull([{ poly: m.map(q => ({ x: q.X, z: q.s })) }]) });
+  }
+  const L = zHi - zLo, Tall = yMax - yMin, Tc = T + c; // the cradle runs from the back's face to just past the case's front
+  const R = makeRaster({ minX: Xlo, maxX: Xhi, minZ: 0, maxZ: zone }, c + 3);
+  const endM = maskOf(R, prims, c);
+  const sbCol = new Float64Array(R.w).fill(Infinity);
+  for (let x = 0; x < R.w; x++) for (let y = 0; y < R.h; y++) if (endM[y * R.w + x]) { sbCol[x] = R.z0 + y * RES; break; }
+  let sMin = Infinity; for (const v of sbCol) sMin = Math.min(sMin, v);
+  const sbRel = X => { // the cradle's floor under X (relative to the case's centre line), the lowest within ±0.6 mm
+    let v = Infinity; const a = Math.floor((X - 0.6 - R.x0) / RES), b = Math.ceil((X + 0.6 - R.x0) / RES);
+    for (let k = Math.max(0, a); k <= Math.min(R.w - 1, b); k++) v = Math.min(v, sbCol[k]);
+    return v;
+  };
+  // 3. layout. Side view: Y up, Z toward you; w across the cradle (out of the back's face), s up along the lean
+  const Oy = S.floor - sMin * cs, Hb = Oy + (sMin + c + Dc) * cs, sTop = (Hb - Oy) / cs;
+  const toYZ = (s, w) => [Oy + s * cs + w * sn, -s * sn + w * cs];
+  const Hp = Math.max(35, Math.min(140, 0.5 * L)), sPb = (Hb - 2 - Oy) / cs, sPt = sTop + Hp;
+  // the back: a shell that curves round the back of the case and wraps a little way up its sides. At every height it
+  // is as wide as the case there, plus the room and the wall, so seen from the front it hides behind the case.
+  // Across, it dips gently behind the middle of the case, which rests on its two back edges and can't slide sideways.
+  const tB = S.backT, e = Math.max(3, Math.min(7, 0.25 * Tall)), sag = Math.max(1, Math.min(3, 0.05 * (Xhi - Xlo))), nD = 12;
+  const sF = Math.min(sPb, (Hb - 1 - Oy - e * sn) / cs);
+  // the case seen face on, only the part of it within reach of the lips (its knobs and tabs further forward don't count):
+  // every triangle cut off at wLim, laid flat and painted, then the outline's width read off row by row
+  const wLim = e + c + 1, silP = [];
+  for (const t of tris) {
+    let poly = t.map(toStand);
+    if (poly.every(q => q.w > wLim) || poly.every(q => q.s < -c - 4) || poly.every(q => q.s > sPt + 5)) continue;
+    if (poly.some(q => q.w > wLim)) {
+      const out = [];
+      for (let i = 0; i < poly.length; i++) {
+        const p = poly[i], q = poly[(i + 1) % poly.length];
+        if (p.w <= wLim) out.push(p);
+        if ((p.w - wLim) * (q.w - wLim) < 0) { const k = (wLim - p.w) / (q.w - p.w); out.push({ X: p.X + k * (q.X - p.X), s: p.s + k * (q.s - p.s), w: wLim }); }
+      }
+      poly = out;
+    }
+    if (poly.length >= 2) silP.push({ poly: poly.map(q => ({ x: q.X, z: q.s })) });
+  }
+  const RS = makeRaster({ minX: Xlo, maxX: Xhi, minZ: -c - 3, maxZ: sPt + 5 }, 2), silM = maskOf(RS, silP, RES);
+  const rowL = new Float64Array(RS.h).fill(Infinity), rowR = new Float64Array(RS.h).fill(-Infinity);
+  for (let y = 0; y < RS.h; y++) for (let x = 0; x < RS.w; x++) if (silM[y * RS.w + x]) { const X = RS.x0 + x * RES; if (X < rowL[y]) rowL[y] = X; rowR[y] = Math.max(rowR[y], X + RES); }
+  // down in the base the lips stand straight, as far out as the widest of the case there, on solid ground
+  { let l = Infinity, r = -Infinity; const yT = Math.min(RS.h - 1, Math.ceil((sTop + 1 - RS.z0) / RES));
+    for (let y = 0; y <= yT; y++) { l = Math.min(l, rowL[y]); r = Math.max(r, rowR[y]); }
+    for (let y = 0; y <= yT; y++) { rowL[y] = l; rowR[y] = r; } }
+  // the lips may step out round a knob or in above one no faster than 38° from upright, so they print without
+  // supports: the tightest such outline that still clears the case everywhere
+  const kRow = Math.tan(THREE.MathUtils.degToRad(38)) * cs * RES, envL = new Float64Array(RS.h), envR = new Float64Array(RS.h);
+  for (let y = 0; y < RS.h; y++) {
+    let l = Infinity, r = -Infinity;
+    for (let y2 = 0; y2 < RS.h; y2++) { const d = kRow * Math.abs(y - y2); if (rowL[y2] + d < l) l = rowL[y2] + d; if (rowR[y2] - d > r) r = rowR[y2] - d; }
+    envL[y] = l; envR[y] = r;
+  }
+  const ext = s => { // the case's width (local X) at the level s, give or take 1.5 mm, smoothed as above
+    let xl = Infinity, xr = -Infinity;
+    for (let y = Math.max(0, Math.floor((s - 1.5 - RS.z0) / RES)); y <= Math.min(RS.h - 1, Math.ceil((s + 1.5 - RS.z0) / RES)); y++) { xl = Math.min(xl, envL[y]); xr = Math.max(xr, envR[y]); }
+    return isFinite(xl) && xr > xl ? [xl, xr] : [Xlo, Xhi];
+  };
+  const section = ([xl, xr]) => { // across the back at one level, [x, w]: the face toward the case, left lip top to right lip top, and the face behind
+    const xm = (xl + xr) / 2, h = (xr - xl) / 2 + 0.25, inner = [[xl - c, e], [xl - c, 0.8 * c]];
+    for (let k = 0; k <= nD; k++) { const u = 2 * k / nD - 1; inner.push([xm + u * h, -sag * (1 - u * u)]); }
+    inner.push([xr + c, 0.8 * c], [xr + c, e]);
+    const nrm = (p, q) => { const dx = q[0] - p[0], dw = q[1] - p[1], l = Math.hypot(dx, dw); return [dw / l, -dx / l]; }; // away from the case
+    const outer = inner.map((p, i) => {
+      const n1 = i > 0 ? nrm(inner[i - 1], p) : null, n2 = i < inner.length - 1 ? nrm(p, inner[i + 1]) : null;
+      if (!n1 || !n2) { const q = n1 || n2; return [p[0] + tB * q[0], p[1] + tB * q[1]]; }
+      const d = 1 + n1[0] * n2[0] + n1[1] * n2[1]; return [p[0] + tB * (n1[0] + n2[0]) / d, p[1] + tB * (n1[1] + n2[1]) / d];
+    });
+    return { inner, outer };
+  };
+  const secMemo = new Map(), secAt = s => { const k = s.toFixed(3); if (!secMemo.has(k)) secMemo.set(k, section(ext(s))); return secMemo.get(k); };
+  // from deep in the base (so the lips' feet are buried too) to the top, in as few bands as keep the width within 0.25 mm
+  const nS = Math.max(1, Math.ceil(sPt - sF));
+  const samp = Array.from({ length: nS + 1 }, (_, k) => { const s = sF + (sPt - sF) * k / nS; return [s, ext(s)]; });
+  const levels = [sF];
+  for (let i0 = 0; i0 < nS;) {
+    let best = i0 + 1;
+    for (let i1 = i0 + 2; i1 <= nS && samp[i1][0] - samp[i0][0] <= 40; i1++) {
+      let ok = true;
+      for (let k = i0 + 1; k < i1 && ok; k++) { const t = (samp[k][0] - samp[i0][0]) / (samp[i1][0] - samp[i0][0]); for (const q of [0, 1]) if (Math.abs(samp[i0][1][q] + t * (samp[i1][1][q] - samp[i0][1][q]) - samp[k][1][q]) > 0.25) ok = false; }
+      if (ok) best = i1; else break;
+    }
+    levels.push(samp[best][0]); i0 = best;
+  }
+  // the top: straight across, with its corners rounded down into the lips
+  const secT = secAt(sPt), [txl, txr] = ext(sPt), txm = (txl + txr) / 2;
+  const aT = Math.max(...secT.outer.map(q => Math.abs(q[0] - txm))), rc = Math.min(0.35 * aT, 0.3 * Hp, 14);
+  const topOf = x => { const d = Math.abs(x - txm) - (aT - rc); return d <= 0 ? sPt : sPt - rc + Math.sqrt(Math.max(0, rc * rc - d * d)); };
+  const topIn = secT.inner.map(q => topOf(q[0])), topOut = secT.outer.map(q => topOf(q[0]));
+  const gap = Math.max(S.gap, 2 * (c + tB) + 4);
+  const Xmid = (Xlo + Xhi) / 2, pitch = Xhi - Xlo + gap;
+  const offs = Array.from({ length: n }, (_, i) => (i - (n - 1) / 2) * pitch - Xmid);
+  // the base: as wide as the back at its widest, and at least a wall's width past the cradle; knobs and tabs higher up
+  // the case don't widen it
+  let footLo = Infinity, footHi = -Infinity;
+  for (let x = 0; x < R.w; x++) if (isFinite(sbCol[x])) { const X = R.x0 + x * RES; footLo = Math.min(footLo, X - (S.side - c)); footHi = Math.max(footHi, X + (S.side - c)); }
+  for (const s of levels.concat(topIn, topOut)) { const o = secAt(s).outer; footLo = Math.min(footLo, o[0][0] - 0.5); footHi = Math.max(footHi, o[o.length - 1][0] + 0.5); }
+  const XL = offs[0] + footLo, XR = offs[n - 1] + footHi;
+  const Zf = (Tc + S.lipT - (Hb - Oy) * sn) / cs;
+  const caseCom = toYZ(L / 2 - c, Tall / 2), panelBack = toYZ(sPt, -(sag + tB));
+  const Zb = Math.min(panelBack[1] - 3, caseCom[1] - 22);
+  const box = [[0, Zb], [0, Zf], [Hb, Zf], [Hb, Zb]];
+  // half-planes, each as (a, b, k) with a*Y + b*Z + k <= 0 inside
+  const wLE = k => [sn, cs, -sn * Oy - k], wGE = k => [-sn, -cs, sn * Oy + k], sLE = k => [cs, -sn, -cs * Oy - k];
+  const clip = (poly, ...hs) => hs.reduce((pl, h) => clipHalf(pl, h[0], h[1], h[2]), poly);
+  const line = (p, q, inside) => { const a = q[1] - p[1], b = p[0] - q[0], k = -(a * p[0] + b * p[1]); return a * inside[0] + b * inside[1] + k <= 0 ? [a, b, k] : [-a, -b, -k]; };
+  const g = new THREE.Group(); g.name = 'jaw-harp-case-stand';
+  const solids = [];
+  const addPrism = (polyA, xA, polyB, xB, name) => { if (polyA.length < 3 || polyB.length < 3) return; const m = convexPart(polyA.map(q => [xA, q[0], q[1]]).concat(polyB.map(q => [xB, q[0], q[1]])), name); solids.push(m); g.add(m); };
+  // behind the cradle: the block the back stands in, its back top edge chamfered
+  const back = clip(box, wLE(0), line([Hb, Zb + S.ch], [Hb - S.ch, Zb], [Hb / 2, (Zb + Zf) / 2]));
+  addPrism(back, XL, back, XR, 'stand-base');
+  // in front: the cradle's front wall, chamfered at the top on both sides so the case drops in easily
+  const sOfYZ = (Y, Z) => (Y - Oy) * cs - Z * sn, Zm = (Tc - (Hb - Oy) * sn) / cs; // Zm: where the wall's face meets the base top
+  const front = clip(box, wGE(Tc), line([Hb, Zf - S.ch], [Hb - S.ch, Zf], [Hb / 2, Zb]), line([Hb, Zm + 1.2], toYZ(sOfYZ(Hb, Zm) - 1.4, Tc), [0, Zf]));
+  addPrism(front, XL, front, XR, 'stand-lip');
+  // under the cradle: slices that follow the end's shape (and full ribs between cradles)
+  const strip = clip(box, wGE(-0.4), wLE(Tc + 0.4));
+  const sbAt = X => { let v = Infinity; for (const o of offs) v = Math.min(v, sbRel(X - o)); return v; };
+  const under = sb => isFinite(sb) ? clip(strip, sLE(sb)) : strip;
+  let runStart = null;
+  for (let x0 = XL; x0 < XR - 1e-6; x0 += S.step) {
+    const x1 = Math.min(XR, x0 + S.step), a = sbAt(x0), b = sbAt(x1);
+    if (!isFinite(a) && !isFinite(b)) { if (runStart === null) runStart = x0; continue; }
+    if (runStart !== null) { addPrism(strip, runStart, strip, x0 + 0.1, 'stand-rib'); runStart = null; }
+    addPrism(under(a), x0 - 0.1, under(b), x1 + 0.1, 'stand-cradle');
+  }
+  if (runStart !== null) addPrism(strip, runStart, strip, XR, 'stand-rib');
+  // the back behind each case: one convex piece per strip of its cross-section per band, each reaching 0.05 mm into
+  // its neighbours so they overlap rather than share a face
+  const nP = secT.inner.length;
+  for (const o of offs) for (let j = 0; j < nP - 1; j++) {
+    const ids = [['inner', j], ['inner', j + 1], ['outer', j + 1], ['outer', j]];
+    const tops = ids.map(([f, i]) => (f === 'inner' ? topIn : topOut)[i]), tMin = Math.min(...tops);
+    const corner = (f, i, s, ds = 0) => { // the cross-section at s, set ds further along (seams overlap with no step)
+      const sec = secAt(s)[f], p = sec[i], q = sec[i === j ? j + 1 : j], dx = p[0] - q[0], dw = p[1] - q[1], l = Math.hypot(dx, dw) || 1;
+      const x = (i === j ? j > 0 : j + 1 < nP - 1) ? 0.05 : 0, [Y, Z] = toYZ(s + ds, p[1] + x * dw / l);
+      return [p[0] + x * dx / l + o, Y, Z];
+    };
+    for (let k = 0; k < levels.length - 1; k++) {
+      const last = levels[k + 1] >= tMin - 0.5, pts = [];
+      ids.forEach(([f, i], m) => { pts.push(corner(f, i, levels[k], k ? -0.05 : 0), last ? corner(f, i, tops[m]) : corner(f, i, levels[k + 1], 0.05)); });
+      const mesh = convexPart(pts, 'stand-back'); solids.push(mesh); g.add(mesh);
+      if (last) break;
+    }
+  }
+  // under each lip, in the base: solid from the bottom to the top, so its foot never hangs over the cradle cut beside the case
+  {
+    const [fl, fr] = ext(sTop), sY = (Y, w) => (Y - Oy - w * sn) / cs;
+    const foot = (q, o) => { const pts = []; for (const [x, w] of q) for (const Y of [0.5, Hb]) { const [Y2, Z] = toYZ(sY(Y, w), w); pts.push([x + o, Y2, Z]); } const m = convexPart(pts, 'stand-back'); solids.push(m); g.add(m); };
+    for (const o of offs) {
+      foot([[fl - c - tB - 0.3, -0.4], [fl - c, -0.4], [fl - c, e + 0.3], [fl - c - tB - 0.3, e + 0.3]], o);
+      foot([[fl - c - 0.05, -0.4], [fl - 0.25, -0.4], [fl - 0.25, 0], [fl - c - 0.05, 0.8 * c]], o);
+      foot([[fr + c, -0.4], [fr + c + tB + 0.3, -0.4], [fr + c + tB + 0.3, e + 0.3], [fr + c, e + 0.3]], o);
+      foot([[fr + 0.25, -0.4], [fr + c + 0.05, -0.4], [fr + c + 0.05, 0.8 * c], [fr + 0.25, 0]], o);
+    }
+  }
+  // 4. how it stands: the stand's own weight (PLA, about 60 % solid as printed) and each case with its harp
+  let vol = 0; const cen = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3(), cc = new THREE.Vector3(), box3 = new THREE.Box3();
+  solids.forEach(m => { const pos = m.geometry.attributes.position; m.geometry.computeBoundingBox(); box3.union(m.geometry.boundingBox); for (let i = 0; i < pos.count; i += 3) { a.fromBufferAttribute(pos, i); b.fromBufferAttribute(pos, i + 1); cc.fromBufferAttribute(pos, i + 2); const v6 = a.dot(new THREE.Vector3().crossVectors(b, cc)); vol += v6 / 6; cen.addScaledVector(new THREE.Vector3().add(a).add(b).add(cc), v6 / 24); } });
+  if (vol > 0) cen.multiplyScalar(1 / vol);
+  const mStand = vol * 1.24e-3 * 0.6, mCase = (own ? 0.45 : 1.24 * 0.55) * (Xhi - Xlo) * Tall * L * 0.5e-3 + 20; // + a harp of about 20 g
+  const zCom = (cen.z * mStand + caseCom[1] * mCase * n) / (mStand + mCase * n), margin = Math.min(Zf - zCom, zCom - Zb);
+  // where the back holds the case: the top of the back against the case's length
+  const dims = { L: box3.max.x - box3.min.x, W: box3.max.z - box3.min.z, D: box3.max.y - box3.min.y };
+  const checks = [], chk = (id, ok, level, text) => checks.push({ id, ok, level: ok ? 'ok' : level, text });
+  const endName = downBow ? 'bow end' : 'trigger end';
+  const what = own ? `your case (${U(+P.csW || 40)} × ${U(+P.csT || 20)} × ${U(+P.csL || 120)}, ${P.csEnd === 'square' ? 'square' : 'rounded'} end)` : 'the case';
+  chk('cradle', true, 'ok', `${n > 1 ? 'Each case stands' : 'The case stands'} on its ${own ? 'end' : endName} in a cradle cut to ${own ? 'that end' : "that end's own shape"}, ${U(Dc)} deep with ${U(c)} of room, and leans back ${lean}° against the back.${!own && tabEnd === -1 ? ' The tab with the bail is at the top, clear of the stand.' : ''}`);
+  chk('back', Hp >= 0.35 * L, 'warn', `The back curves round the back of ${n > 1 ? 'each' : 'the'} case and wraps ${U(e)} up its sides, so it can't slide off sideways, and it is no wider than the case plus ${U(c + tB)} either side. It rises ${U(Hp, 0)} above the base, ${Math.round(Hp / L * 100)} % of the case's ${U(L, 0)} length.`);
+  chk('stable', margin > 8, 'bad', margin > 8
+    ? `Stands firm with ${n > 1 ? 'the cases' : 'the case'} in it: the weight sits ${U(zCom - Zb)} in front of the back edge and ${U(Zf - zCom)} behind the front.`
+    : `With ${n > 1 ? 'the cases' : 'the case'} in it the weight sits only ${U(Math.max(0, margin))} inside the base's edge, so it could tip. Lean it back less.`);
+  if (own) chk('own', true, 'info', `Made for ${what}. Measure your case across, front to back and end to end, and add nothing: the ${U(c)} of room is built in.`);
+  const big = Math.max(dims.L, dims.W, dims.D);
+  chk('bed', big <= 250, 'warn', big <= 250 ? `${U(dims.L, 0)} wide, ${U(dims.W, 0)} deep, ${U(dims.D, 0)} tall: fits the bed of most printers.`
+    : `${U(dims.L, 0)} wide, ${U(dims.W, 0)} deep, ${U(dims.D, 0)} tall: bigger than most printer beds (about ${U(250, 0)}). ${n > 1 ? 'Put fewer cases on it' : 'Print it on a bigger printer'}, or send it to a print shop.`);
+  chk('print', true, 'ok', `Prints standing up, just as it stands, with no supports: the back and the cradle's front wall both lean back ${lean}°, and nothing reaches out over air.`);
+  chk('shop', true, 'ok', 'One solid piece with nothing printed inside it, so a print shop can make it as it is.');
+  // mm -> metres for the stand; the case on show is already in metres
+  g.traverse(o => { if (o !== g) o.position.multiplyScalar(0.001); if (o.isMesh) o.geometry.scale(0.001, 0.001, 0.001); });
+  if (P.harp) {
+    // case frame -> stand: x to ∓X, y (its thickness) out of the back's face, z up along the lean; it rests in the cradle
+    const ex = new THREE.Vector3(downBow ? -1 : 1, 0, 0), ey = new THREE.Vector3(0, sn, cs), ez = new THREE.Vector3(0, downBow ? cs : -cs, downBow ? -sn : sn);
+    const Rm = new THREE.Matrix4().makeBasis(ex, ey, ez), p0 = new THREE.Vector3(0, yMin, downBow ? zLo : zHi).multiplyScalar(0.001);
+    offs.forEach((o, i) => {
+      const [Y0, Z0] = toYZ(-c, 0), t = new THREE.Vector3(o, Y0, Z0).multiplyScalar(0.001);
+      const M = new THREE.Matrix4().makeTranslation(t.x, t.y, t.z).multiply(Rm).multiply(new THREE.Matrix4().makeTranslation(-p0.x, -p0.y, -p0.z));
+      const wrap = new THREE.Group(); wrap.name = 'preview-case-' + (i + 1); M.decompose(wrap.position, wrap.quaternion, wrap.scale);
+      wrap.add(i === 0 ? caseG : caseG.clone(true)); g.add(wrap);
+    });
+  }
+  return { g, dims, report: { checks, cstand: { n, lean, margin, downBow, Tc, L, Hb, sTop, Dc, own, wrap: e, sag, bands: levels.length - 1, backParts: (nP - 1) * n } } };
+}
+
+// ---- the case couch: cases lying side by side on a little sofa, tipped up toward someone looking down on them ----
+// Each case lies on its back in a pocket cut into its own cushion, bow end toward you; the pocket is the case's outline
+// (as much of it as sits in the pocket) grown by a little room, so it can neither slide down nor sideways. The sofa
+// reclines by the tilt on a wedge that sits flat on the table: a seat deck, a cushion per case, a backrest along the
+// top and rolled arms at both ends. One solid built from convex pieces, printed as it sits, with no supports.
+export const COUCH = { c: 1.2, cushion: 5, ch: 2, rim: 0.8, wallC: 3.5, front: 2, gapC: 2, tBack: 11, tArm: 12, plinth: 2, step: 1 };
+function buildCouch(P) {
+  const S = COUCH, c = S.c, own = !CASE_STYLES.includes(P.sfor);
+  const n = Math.max(1, Math.min(6, Math.round(+P.csN || 3)));
+  const tilt = Math.max(8, Math.min(35, +P.tilt || 15)), al = THREE.MathUtils.degToRad(tilt), sa = Math.sin(al), ca = Math.cos(al);
+  const inch = P.units === 'in', U = (mm, d = 1) => { const v = +mm; if (!inch) return `${v.toFixed(d)} mm`; const i = v / IN; return `${i.toFixed(Math.abs(i) < 0.1 ? 3 : 2)} in`; };
+  const { caseG, tris } = standCase(P, own);
+  let xLo = 1e9, xHi = -1e9, yMin = 1e9, yMax = -1e9, zLo = 1e9, zHi = -1e9;
+  for (const t of tris) for (const p of t) { xLo = Math.min(xLo, p[0]); xHi = Math.max(xHi, p[0]); yMin = Math.min(yMin, p[1]); yMax = Math.max(yMax, p[1]); zLo = Math.min(zLo, p[2]); zHi = Math.max(zHi, p[2]); }
+  const T = yMax - yMin, Lc = zHi - zLo;
+  // the pocket: dP deep from the cushion top, its floor at vF on the seat's own scale (v up out of the seat, 0 at the deck)
+  const dP = Math.max(4, Math.min(7, 0.25 * T)), hc = S.cushion, vF = hc - dP, B = Math.max(4, -vF + 2.5);
+  // 1. the footprint: every triangle of the case cut off at the pocket's depth, seen from above and painted, grown by
+  // the room. On the couch the case's x runs the other way (so it isn't turned inside out) and its length runs up the slope.
+  const wCut = dP + 0.5, prims = [];
+  for (const t of tris) {
+    let poly = t.map(p => ({ X: -p[0], u: p[2] - zLo, w: p[1] - yMin }));
+    if (poly.every(q => q.w > wCut)) continue;
+    if (poly.some(q => q.w > wCut)) {
+      const out = [];
+      for (let i = 0; i < poly.length; i++) {
+        const p = poly[i], q = poly[(i + 1) % poly.length];
+        if (p.w <= wCut) out.push(p);
+        if ((p.w - wCut) * (q.w - wCut) < 0) { const k = (wCut - p.w) / (q.w - p.w); out.push({ X: p.X + k * (q.X - p.X), u: p.u + k * (q.u - p.u), w: wCut }); }
+      }
+      poly = out;
+    }
+    if (poly.length >= 2) prims.push({ poly: poly.map(q => ({ x: q.X, z: q.u })) });
+  }
+  const R = makeRaster({ minX: -xHi, maxX: -xLo, minZ: 0, maxZ: Lc }, c + 3), M = maskOf(R, prims, c);
+  const colA = new Float64Array(R.w).fill(Infinity), colB = new Float64Array(R.w).fill(-Infinity);
+  let fx0 = Infinity, fx1 = -Infinity, fu0 = Infinity, fu1 = -Infinity;
+  for (let x = 0; x < R.w; x++) for (let y = 0; y < R.h; y++) if (M[y * R.w + x]) {
+    const X = R.x0 + x * RES, u = R.z0 + y * RES;
+    colA[x] = Math.min(colA[x], u); colB[x] = Math.max(colB[x], u + RES);
+    fx0 = Math.min(fx0, X); fx1 = Math.max(fx1, X + RES); fu0 = Math.min(fu0, u); fu1 = Math.max(fu1, u + RES);
+  }
+  const pocketRel = X => { // the pocket's span up the slope in the column at X (the case's own, mirrored), widened over ±0.6 mm
+    let a = Infinity, b = -Infinity;
+    for (let k = Math.max(0, Math.floor((X - 0.6 - R.x0) / RES)); k <= Math.min(R.w - 1, Math.ceil((X + 0.6 - R.x0) / RES)); k++) { a = Math.min(a, colA[k]); b = Math.max(b, colB[k]); }
+    return isFinite(a) ? [a, b] : null;
+  };
+  // 2. layout, on the seat's scale: u up the slope from the deck's front edge, v out of the seat
+  const u0 = S.front + S.wallC - fu0; // where the case's bow end sits
+  const uc0 = S.front, uc1 = u0 + fu1 + S.wallC; // each cushion, front to back
+  const Ubr = Math.max(uc1 + 1, u0 + Lc + c + 1), Uend = Ubr + S.tBack; // the backrest, clear of the whole case
+  const Hbr = hc + Math.max(22, Math.min(50, T + 6)), Harm = hc + Math.max(14, Math.min(32, 0.7 * T));
+  const Xa = -xHi, Xb = -xLo, pitch = Math.max(Xb - Xa + S.gapC, fx1 - fx0 + 2 * S.wallC + S.gapC);
+  const offs = Array.from({ length: n }, (_, i) => (i - (n - 1) / 2) * pitch - (Xa + Xb) / 2);
+  const cush = offs.map(o => [o + fx0 - S.wallC, o + fx1 + S.wallC]);
+  const XLi = Math.min(offs[0] + Xa - 1.5, cush[0][0] - S.gapC), XRi = Math.max(offs[n - 1] + Xb + 1.5, cush[n - 1][1] + S.gapC);
+  const XL = XLi - S.tArm, XR = XRi + S.tArm;
+  const Y0 = S.plinth + B * ca, toYZ = (u, v) => [Y0 + u * sa + v * ca, -u * ca + v * sa];
+  const g = new THREE.Group(); g.name = 'jaw-harp-case-couch';
+  const solids = [], add = (pts, name) => { const m = convexPart(pts, name); solids.push(m); g.add(m); };
+  const at = (poly, X) => poly.map(([u, v]) => { const [Y, Z] = toYZ(u, v); return [X, Y, Z]; });
+  const prism = (polyA, xA, polyB, xB, name) => { if (polyA.length >= 3 && polyB.length >= 3) add(at(polyA, xA).concat(at(polyB, xB)), name); };
+  // 3. the wedge it reclines on, and the seat's body down to the pocket floors
+  const F = toYZ(0, -B + 0.1), K = toYZ(Uend, -B + 0.1), Kb = toYZ(Uend, -B); // each layer reaches 0.1 mm into the one below
+  add([F, K, Kb, [0, Kb[1]], [0, F[1]]].flatMap(([Y, Z]) => [[XL, Y, Z], [XR, Y, Z]]), 'couch-base');
+  const body = [[0, -B], [Uend, -B], [Uend, vF], [0, vF]];
+  prism(body, XL, body, XR, 'couch-base');
+  // 4. the seat in slices across: the deck, and each cushion with its pocket cut out
+  const cushAt = X => { for (let i = 0; i < n; i++) if (X >= cush[i][0] - 1e-6 && X <= cush[i][1] + 1e-6) return i; return -1; };
+  const topAt = (X, i) => hc - Math.max(0, S.ch - Math.min(X - cush[i][0], cush[i][1] - X)); // the cushion's sides chamfered
+  const pocketAt = (X, i) => { const r = pocketRel(X - offs[i]); return r ? [u0 + r[0], u0 + r[1]] : null; };
+  const breaks = [XLi - 0.5, XRi + 0.5];
+  cush.forEach(([a, b]) => breaks.push(a, a + S.ch, b - S.ch, b));
+  breaks.sort((p, q) => p - q);
+  for (let k = 0; k < breaks.length - 1; k++) {
+    const A = breaks[k], Bx = breaks[k + 1]; if (Bx - A < 1e-6) continue;
+    const i = cushAt((A + Bx) / 2), steps = Math.max(1, Math.ceil((Bx - A) / S.step));
+    for (let j = 0; j < steps; j++) {
+      const x0 = A + (Bx - A) * j / steps, x1 = A + (Bx - A) * (j + 1) / steps, xa = x0 - 0.05, xb = x1 + 0.05;
+      let pa = i >= 0 ? pocketAt(x0, i) : null, pb = i >= 0 ? pocketAt(x1, i) : null;
+      if (!pa && pb) pa = pb; if (!pb && pa) pb = pa; // a pocket starting inside the slice reaches across all of it
+      if (pa) {
+        const vd = vF - 0.1; // the seat reaches into the body below, round the pocket (whose floor is the body's top)
+        prism([[0, vd], [pa[0], vd], [pa[0], 0], [0, 0]], xa, [[0, vd], [pb[0], vd], [pb[0], 0], [0, 0]], xb, 'couch-seat');
+        prism([[pa[1], vd], [Uend, vd], [Uend, 0], [pa[1], 0]], xa, [[pb[1], vd], [Uend, vd], [Uend, 0], [pb[1], 0]], xb, 'couch-seat');
+      } else { const d = [[0, vF - 0.1], [Uend, vF - 0.1], [Uend, 0], [0, 0]]; prism(d, xa, d, xb, 'couch-seat'); }
+      if (i < 0) continue;
+      const cushion = (top, p) => {
+        const e = Math.min(S.ch, top - 0.01), r = Math.min(S.rim, top - 0.01);
+        if (!p) return [[[uc0, -0.1], [uc1, -0.1], [uc1, top - e], [uc1 - e, top], [uc0 + e, top], [uc0, top - e]]];
+        return [[[uc0, -0.1], [p[0], -0.1], [p[0], top - r], [p[0] - r, top], [uc0 + e, top], [uc0, top - e]],
+          [[p[1], -0.1], [uc1, -0.1], [uc1, top - e], [uc1 - e, top], [p[1] + r, top], [p[1], top - r]]];
+      };
+      const ca0 = cushion(topAt(x0, i), pa), ca1 = cushion(topAt(x1, i), pb);
+      ca0.forEach((poly, m) => prism(poly, xa, ca1[m], xb, 'couch-cushion'));
+    }
+  }
+  // 5. the backrest, its top rolled round, and the two arms, rolled across the top and round at the front
+  const rb = S.tBack / 2, back = [[Ubr, -B], [Uend, -B]];
+  for (let k = 0; k <= 12; k++) { const t = Math.PI * k / 12; back.push([(Ubr + Uend) / 2 + rb * Math.cos(t), Hbr - rb + rb * Math.sin(t)]); }
+  prism(back, XL, back, XR, 'couch-back');
+  const rA = Math.min(6, (Harm + B) / 2), arm = [[0, -B], [Uend, -B], [Uend, Harm]];
+  for (let k = 0; k <= 8; k++) { const t = Math.PI / 2 * k / 8; arm.push([rA - rA * Math.sin(t), Harm - rA + rA * Math.cos(t)]); }
+  for (const [x0, x1] of [[XL, XLi + 0.5], [XRi - 0.5, XR]]) {
+    const xc = (x0 + x1) / 2, rx = (x1 - x0) / 2, pts = [];
+    for (let k = 0; k <= 10; k++) {
+      const X = x0 + (x1 - x0) * k / 10, drop = rx - Math.sqrt(Math.max(0, rx * rx - (X - xc) * (X - xc)));
+      const cl = clipHalf(arm, 0, 1, -(Harm - 0.85 * drop));
+      pts.push(...at(cl, X));
+    }
+    add(pts, 'couch-arm');
+  }
+  // 6. checks
+  let vol = 0; const box3 = new THREE.Box3(), a = new THREE.Vector3(), b = new THREE.Vector3(), cc = new THREE.Vector3();
+  solids.forEach(m => { m.geometry.computeBoundingBox(); box3.union(m.geometry.boundingBox); const pos = m.geometry.attributes.position; for (let i = 0; i < pos.count; i += 3) { a.fromBufferAttribute(pos, i); b.fromBufferAttribute(pos, i + 1); cc.fromBufferAttribute(pos, i + 2); vol += a.dot(b.clone().cross(cc)) / 6; } });
+  const dims = { L: box3.max.x - box3.min.x, W: box3.max.z - box3.min.z, D: box3.max.y - box3.min.y };
+  const checks = [], chk = (id, ok, level, text) => checks.push({ id, ok, level: ok ? 'ok' : level, text });
+  const what = own ? `your case (${U(+P.csW || 40)} × ${U(+P.csT || 20)} × ${U(+P.csL || 120)}, ${P.csEnd === 'square' ? 'square' : 'rounded'} ends)` : 'the case';
+  chk('pocket', true, 'ok', `${n > 1 ? 'Each case lies' : 'The case lies'} on its back in a pocket cut to its own outline, ${U(dP)} deep with ${U(c)} of room, bow end toward you, and rests against the pocket's lower end, so it can't slide down or sideways.`);
+  chk('tilt', true, 'ok', `The seat is tipped up ${tilt}° from flat, so someone standing over it looks almost straight down at ${n > 1 ? 'the cases' : 'the case'}, and ${n > 1 ? 'they' : 'it'} still faces them.`);
+  if (own) chk('own', true, 'info', `Made for ${what}. Measure your case across, front to back and end to end, and add nothing: the ${U(c)} of room is built in.`);
+  const big = Math.max(dims.L, dims.W, dims.D);
+  chk('bed', big <= 250, 'warn', big <= 250 ? `${U(dims.L, 0)} wide, ${U(dims.W, 0)} deep, ${U(dims.D, 0)} tall: fits the bed of most printers.`
+    : `${U(dims.L, 0)} wide, ${U(dims.W, 0)} deep, ${U(dims.D, 0)} tall: bigger than most printer beds (about ${U(250, 0)}). ${n > 1 ? 'Put fewer cases on it' : 'Print it on a bigger printer'}, or send it to a print shop.`);
+  chk('print', true, 'ok', `Prints as it sits, flat on the bed, with no supports: the sofa reclines ${tilt}° on a solid wedge, and nothing reaches out over air.`);
+  const cm3 = Math.round(vol / 1000);
+  chk('solid', P.proc !== 'resin', 'warn', P.proc !== 'resin' ? `It is solid underneath, about ${cm3} cm³ in all, so slice it with ordinary infill: 10 to 15 % is plenty and keeps it light.`
+    : `It is solid underneath, about ${cm3} cm³: a lot of resin, and costly from a shop. PLA with ordinary infill is far cheaper for something this size.`);
+  chk('shop', true, 'ok', 'One solid piece with nothing printed inside it, so a print shop can make it as it is.');
+  // mm -> metres for the couch; the case on show is already in metres
+  g.traverse(o => { if (o !== g) o.position.multiplyScalar(0.001); if (o.isMesh) o.geometry.scale(0.001, 0.001, 0.001); });
+  if (P.harp) {
+    // case frame -> couch: x to -X, y (its thickness) out of the seat, z (its length) up the slope; it rests against the pocket's lower end
+    const ex = new THREE.Vector3(-1, 0, 0), ey = new THREE.Vector3(0, ca, sa), ez = new THREE.Vector3(0, sa, -ca);
+    const Rm = new THREE.Matrix4().makeBasis(ex, ey, ez), p0 = new THREE.Vector3(0, yMin, zLo).multiplyScalar(0.001);
+    offs.forEach((o, i) => {
+      const [Y1, Z1] = toYZ(u0 - c + 0.15, vF), t = new THREE.Vector3(o, Y1, Z1).multiplyScalar(0.001);
+      const Mx = new THREE.Matrix4().makeTranslation(t.x, t.y, t.z).multiply(Rm).multiply(new THREE.Matrix4().makeTranslation(-p0.x, -p0.y, -p0.z));
+      const wrap = new THREE.Group(); wrap.name = 'preview-case-' + (i + 1); Mx.decompose(wrap.position, wrap.quaternion, wrap.scale);
+      wrap.add(i === 0 ? caseG : caseG.clone(true)); g.add(wrap);
+    });
+  }
+  return { g, dims, report: { checks, couch: { n, tilt, dP, own, pitch, Hbr, Harm } } };
+}
+
 // ---- the four ways of holding the harp in an open deck: slide latches in tunnels or roofed channels ----
 // Each latch is built in a local frame: origin at the pocket edge, local +z pointing away from the pocket (into the deck),
 // local x across the latch. The latch slides along local z; "locked" moves it toward −z, over the frame bar.
@@ -1378,7 +1808,7 @@ function buildHold(g, kind, c) {
 }
 
 // ---- export: binary STL + OBJ/MTL in millimetres, print parts only ----
-const isHarp = o => /^jaw-harp(-\d+)?$/.test(o.name);
+const isHarp = o => /^jaw-harp(-\d+)?$/.test(o.name) || /^preview-/.test(o.name); // the harp, or a case shown in a stand: never printed
 export function printMeshes(g, part) {
   g.updateMatrixWorld(true);
   const out = [];

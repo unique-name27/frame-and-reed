@@ -275,11 +275,23 @@ summary{color:var(--ink);text-transform:uppercase;letter-spacing:.06em;font-size
 
     <section class="step" id="s2">
       <h2><span class="num">02</span>Case or stand</h2>
-      <p class="lede">Five cases and two stands. The pocket is the same in every case; what changes is the shell, and how the harp is held in it. The stands show a harp off on a shelf.</p>
+      <p class="lede">Five cases and four stands. The pocket is the same in every case; what changes is the shell, and how the harp is held in it. The stands show harps off on a shelf or a table, on their own or in their cases.</p>
       <div class="styles" id="styles"></div>
       <div class="field only-multi" hidden><label for="bays">Harps in the rack <output id="o-bays"></output></label><input id="bays" type="range" min="2" max="5" step="1" value="3"></div>
-      <div class="field only-easel" hidden><label for="lean">Lean <span class="sub">back from upright</span> <output id="o-lean"></output></label><input id="lean" type="range" min="8" max="25" step="1" value="15"></div>
       <div class="field only-easels" hidden><label for="eaN">Harps on the easel <output id="o-eaN"></output></label><input id="eaN" type="range" min="2" max="6" step="1" value="3"></div>
+      <div class="field only-cstand" hidden><div class="lbl">Made for <span class="sub">the case it holds</span></div><div class="seg" id="sfors" role="group" aria-label="The case the stand holds"></div></div>
+      <div class="only-cstand-own" hidden>
+        <p class="note" style="margin:8px 0 0">Measure your case as it is; the room it needs is built in.</p>
+        <div class="grid2">
+          <div class="field"><label for="csW">Case width <output id="o-csW"></output></label><input id="csW" type="range" min="20" max="120" step="0.5" value="45"></div>
+          <div class="field"><label for="csT">Thickness <span class="sub">front to back</span> <output id="o-csT"></output></label><input id="csT" type="range" min="8" max="60" step="0.5" value="22"></div>
+          <div class="field"><label for="csL">Length <span class="sub">end to end</span> <output id="o-csL"></output></label><input id="csL" type="range" min="50" max="250" step="1" value="130"></div>
+        </div>
+        <div class="field"><div class="lbl">Its ends</div><div class="seg" id="csEnds" role="group" aria-label="Shape of the case's end"></div></div>
+      </div>
+      <div class="field only-cstand" hidden><label for="csN">Cases on the stand <output id="o-csN"></output></label><input id="csN" type="range" min="1" max="6" step="1" value="1"></div>
+      <div class="field only-couch" hidden><label for="tilt">Tilt <span class="sub">up from flat</span> <output id="o-tilt"></output></label><input id="tilt" type="range" min="8" max="35" step="1" value="15"></div>
+      <div class="field only-lean" hidden><label for="lean">Lean <span class="sub">back from upright</span> <output id="o-lean"></output></label><input id="lean" type="range" min="8" max="25" step="1" value="15"></div>
       <div class="field only-hold" hidden><div class="lbl">How the harp is held</div><div class="styles" id="holds"></div></div>
       <details class="only-case">
         <summary>Fine-tune the case</summary>
@@ -295,14 +307,14 @@ summary{color:var(--ink);text-transform:uppercase;letter-spacing:.06em;font-size
       <div class="fit" id="fit" aria-live="polite">
         <div class="fit-head"><span class="lbl">Fit check</span><span id="fit-sum" class="mono"></span></div>
         <ul id="fitlist"></ul>
-        <p class="note only-case" style="margin-top:8px">These run again every time something changes. The last one walks the harp back out of the case, point by point: it is easy to draw a case that traps the harp and hard to spot by eye. Press <b>How it comes out</b> to watch it.</p>
+        <p class="note only-casefit" style="margin-top:8px">These run again every time something changes. The last one walks the harp back out of the case, point by point: it is easy to draw a case that traps the harp and hard to spot by eye. Press <b>How it comes out</b> to watch it.</p>
       </div>
     </section>
 
     <section class="step" id="s3">
       <h2><span class="num">03</span>Decoration</h2>
       <p class="lede">A pattern for the top of the case. Each one is drawn fresh to fit your case's outline, so a different size gets a different drawing.</p>
-      <p class="note only-easel" hidden>The patterns are cut into the top of a case. The easels print plain.</p>
+      <p class="note only-standnote" id="standnote" hidden></p>
       <div class="only-case"><div class="decos" id="decos"></div>
       <div class="only-deco" hidden>
         <div class="field"><div class="lbl">Cut</div><div class="seg" id="cuts" role="group" aria-label="How the pattern is cut"></div></div>
@@ -345,7 +357,7 @@ summary{color:var(--ink);text-transform:uppercase;letter-spacing:.06em;font-size
     <div id="stage" aria-label="3D preview of the case"></div>
     <div class="hint" id="hint">Drag to spin it around. Click a latch or the lid to work it. Most of the hardware sits inside the case, so use See inside to watch it move.</div>
     <div class="hud tl">
-      <label class="chip"><input id="harp" type="checkbox" checked> Show harp</label>
+      <label class="chip"><input id="harp" type="checkbox" checked> <span id="harp-lbl">Show harp</span></label>
       <label class="chip only-buttons"><input id="lock" type="checkbox" checked> Latched</label>
       <label class="chip"><input id="xray" type="checkbox"> See inside</label>
       <label class="chip only-clam" hidden>Lid <input id="open" type="range" min="0" max="120" step="1" value="75" style="width:90px"></label>
@@ -380,6 +392,8 @@ summary{color:var(--ink);text-transform:uppercase;letter-spacing:.06em;font-size
       <dt>Lid latch</dt><dd><span class="len" data-mm="5,3"></span> sliding bolt in a roofed channel, <span class="len" data-mm="6"></span> throw into a keeper tunnel</dd>
       <dt>Hinge</dt><dd>5 knuckles, <span class="len" data-mm="6.4" data-pre="Ø"></span> on a shelf, <span class="len" data-mm="2" data-pre="Ø"></span> bore, 1.75 mm filament pin</dd>
       <dt>Easel</dt><dd><span class="len" data-mm="5,4.5"></span> legs leaning back 15° (8°–25°) · ledge <span class="len" data-mm="26"></span> up with a <span class="len" data-mm="3.5"></span> lip · back leg at 20°</dd>
+      <dt>Case couch</dt><dd>a pocket per case cut to its outline, <span class="len" data-mm="4,7" data-sep="–"></span> deep with <span class="len" data-mm="1.2"></span> of room · tipped up 15° (8°–35°) · backrest and rolled arms</dd>
+      <dt>Case stand</dt><dd>cradle cut to the case's end, <span class="len" data-mm="12"></span> deep with <span class="len" data-mm="1.2"></span> of room · curved back as wide as the case, wrapping its sides · leaning 15° (8°–25°)</dd>
       <dt>Bail</dt><dd><span class="len" data-mm="6.5" data-pre="Ø"></span> hole, <span class="len" data-mm="5"></span> rim</dd>
     </dl>
   </div>
@@ -389,6 +403,8 @@ summary{color:var(--ink);text-transform:uppercase;letter-spacing:.06em;font-size
     <p>Print the first one in PLA. PETG likes to weld itself across small gaps and you can end up with a latch that never frees; if you want PETG anyway, set the print gap to <span class="len" data-mm="0.5"></span> first. A latch that will not shift usually just needs a firmer push, since the first movement has to break the print skin.</p>
     <p>The clamshell prints as a base and a lid, and a short piece of 1.75 mm filament through the hinge knuckles, snipped flush, is the pin. The sliding cover prints flat beside the case and slides in afterwards. Cord lashing needs about <span class="len" data-mm="300"></span> of <span class="alt" data-mm="2 to 3 mm" data-in="3/32 to 1/8 in"></span> cord, or shock cord if you would rather it snapped back.</p>
     <p>The easels print standing up, exactly as they stand on the shelf, with no supports: the legs lean back, the back leg leans the other way, and the ledge has a 45° underside. Stand the harp bow down on the ledge with the reed facing out and let it lean back; the two legs touch only the frame, either side of the reed.</p>
+    <p>The case stand prints standing up too. Drop the case into the cradle on the end without a tab (the bow end when there is no bail) and let it lean back into the back. The cradle is cut to that end's own shape, a half moon for a round one, and the back curves round the case and wraps a little way up its sides, following its outline, so it holds the case without showing past it.</p>
+    <p>The case couch prints as it sits, flat on its base. It is solid underneath, so slice it with ordinary infill; 10 to 15 % is plenty. Lay each case on its back in its pocket, bow end down the slope, and it rests against the pocket's lower end.</p>
     <p>A design code is the whole design as one line of text, traced outline and all. Paste someone else's in and you get their case.</p>
   </div>
 </section>

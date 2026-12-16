@@ -36,3 +36,7 @@ cp dist/site/index.html index.html
 - `src/page.html` — the page itself (markup and styles)
 
 The models are free to use and yours to keep.
+
+## License
+
+Free to use for noncommercial purposes under the [PolyForm Noncommercial License 1.0.0](LICENSE). Parts made by others keep their own licenses.
